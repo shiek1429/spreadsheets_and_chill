@@ -1,0 +1,114 @@
+function onEdit(e) {
+  if (!e || !e.range) return;
+
+  const sheet = e.range.getSheet();
+  if (sheet.getName() !== "Full Log") return;
+
+  const NOTIFY_COLUMN = 13; // Column M
+  if (e.range.getColumn() !== NOTIFY_COLUMN) return;
+
+  const notifyValue = e.range.getValue();
+  if (notifyValue !== true && notifyValue !== "Yes") return;
+
+  const row = e.range.getRow();
+
+  const studentName = sheet.getRange(row, 2).getDisplayValue(); // B
+  const team = sheet.getRange(row, 3).getDisplayValue();        // C
+  const arrivalTime = sheet.getRange(row, 5).getValue();        // E
+  const departureTime = sheet.getRange(row, 6).getValue();      // F
+  const breakMinutesText = sheet.getRange(row, 7).getDisplayValue(); // G
+
+  if (!studentName || !team || team === "No Data") return;
+
+  const TEAM_WEBHOOKS = {
+    "B1": "BLUE1 WEBHOOK URL",
+    "B2": "BLUE2 WEBHOOK URL",
+    "G1": "GREEN1 WEBHOOK URL",
+    "G2": "GREEN2 WEBHOOK URL",
+  };
+
+  const teamWebhook = TEAM_WEBHOOKS[team];
+  if (!teamWebhook) return;
+
+  // 🪷 Send team message
+  sendTeamMessage(
+    teamWebhook,
+    studentName,
+    arrivalTime,
+    departureTime,
+    breakMinutesText
+  );
+
+  // 🚨 Admin escalation
+  const breakMinutes = extractMinutes(breakMinutesText);
+  const ADMIN_THRESHOLD = 11;
+
+  if (breakMinutes !== null && breakMinutes >= ADMIN_THRESHOLD) {
+    sendAdminAlert(
+      studentName,
+      team,
+      breakMinutes,
+      arrivalTime,
+      departureTime
+    );
+  }
+}
+
+function sendTeamMessage(webhookUrl, studentName, arrivalTime, departureTime, breakMinutesText) {
+  const timezone = Session.getScriptTimeZone();
+
+  const formattedArrival = formatTime(arrivalTime, timezone);
+  const formattedDeparture = formatTime(departureTime, timezone);
+
+  const breakText = breakMinutesText
+    ? " This was a *" + breakMinutesText + " min* break."
+    : "";
+
+  const message =
+    "Student *" + studentName + "* left the Zen Den at *" + formattedDeparture + "*.\n" +
+    "They arrived at *" + formattedArrival + "*." +
+    breakText;
+
+  UrlFetchApp.fetch(webhookUrl, {
+    method: "post",
+    contentType: "application/json; charset=UTF-8",
+    payload: JSON.stringify({ text: message })
+  });
+}
+
+function sendAdminAlert(studentName, team, breakMinutes, arrivalTime, departureTime) {
+  const ADMIN_WEBHOOK_URL = "ADMIN WEBHOOK URL";
+  const timezone = Session.getScriptTimeZone();
+
+  const message =
+    "🚨 *ADMIN ALERT – Extended Zen Den Break*\n\n" +
+    "Student *" + studentName + "* (" + team + ") was in the Zen Den for *" +
+    breakMinutes + " minutes*.\n" +
+    "Arrival: *" + formatTime(arrivalTime, timezone) + "*\n" +
+    "Departure: *" + formatTime(departureTime, timezone) + "*";
+
+  UrlFetchApp.fetch(ADMIN_WEBHOOK_URL, {
+    method: "post",
+    contentType: "application/json; charset=UTF-8",
+    payload: JSON.stringify({ text: message })
+  });
+}
+
+function formatTime(value, timezone) {
+  if (value instanceof Date) {
+    return Utilities.formatDate(value, timezone, "h:mm a");
+  }
+  if (typeof value === "string" && value !== "") {
+    return value;
+  }
+  return "Unknown";
+}
+
+function extractMinutes(value) {
+  if (!value) return null;
+
+  const text = value.toString();
+  const match = text.match(/\d+/);
+
+  return match ? Number(match[0]) : null;
+}
